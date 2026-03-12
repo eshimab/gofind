@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -21,461 +22,575 @@ type JobData struct {
 	Qualifications   []string
 }
 
-func main() {
-	inputFile := "/Users/eshim/projects/gofind/pages/curl_0_target.html"
-	styleFile := "/Users/eshim/projects/gofind/pages/curl_2_style.html"
-
-	content, err := os.ReadFile(inputFile)
+func (dda *DocDataAll) saveFile(filename string) error {
+	var fileNumString string
+	if dda.Filenum < 10 {
+		fileNumString = fmt.Sprintf("0%d", dda.Filenum)
+	} else {
+		fileNumString = strconv.Itoa(dda.Filenum)
+	}
+	filepath := dda.FileDir + "curl_" + fileNumString + "_" + filename + ".html"
+	err := os.WriteFile(filepath, []byte(fmt.Sprintf("%s", dda.Html)), 0644)
 	if err != nil {
-		log.Fatalf("Error reading input file: %v", err)
+		log.Printf("\nFailed to save: %s\n", filepath)
+	} else {
+		fmt.Printf("\nSuccessful save: %s\n", filepath)
 	}
+	dda.Filenum++
+	return err
+}
 
-	// First, get raw clean text to categorize
-	htmlText, err := htmlStripStyle(string(content))
-	//htmlText, htmlHrefs, err := htmlGetRefs(htmlText)
-	//htmlText, htmlLinks, err := htmlGetLinks(htmlText)
-	htmlText, _, err = htmlStripTags(htmlText)
-
-	// Text Finding
-	htmlText, textElements, err := htmlGetKeyTags(htmlText)
-
-	err = os.WriteFile(styleFile, []byte(htmlText), 0644)
+func (dda *DocDataAll) saveFileMd(filename string) error {
+	var fileNumString string
+	if dda.Filenum < 10 {
+		fileNumString = fmt.Sprintf("0%d", dda.Filenum)
+	} else {
+		fileNumString = strconv.Itoa(dda.Filenum)
+	}
+	filepath := dda.FileDir + "curl_" + fileNumString + "_" + filename + ".md"
+	err := os.WriteFile(filepath, []byte(fmt.Sprintf("%s", dda.Markdown)), 0644)
 	if err != nil {
-		log.Fatalf("Error writing output file: %v", err)
+		log.Printf("\nFailed to save: %s\n", filepath)
+	} else {
+		fmt.Printf("\nSuccessful save: %s\n", filepath)
 	}
-
-	fmt.Println("Printing available headerStrings\n")
-	for _, textElement := range textElements {
-		//fmt.Printf("\n\n================\nidx = %d\n\nHeader:\n--------\n%s\n", idx, docElement.Header[0])
-		switch textElement.Tag {
-		case "h1", "h2", "h3", "h4", "h5", "h6":
-			fmt.Printf("\n=========== %s ==========\n", textElement.Text)
-			fmt.Printf("\n%s\n", textElement.Raw)
-		default:
-			fmt.Printf("\n%s\n", textElement.Raw)
-			//for _, textPart := range docElement.TextParts {
-			//fmt.Printf("%s - %s\n%s\n", textPart.Type, textPart.Raw, textPart.Text)
-			//}
-		}
-	}
-
-	fmt.Printf("\nProcessed %s and wrote structured results to %s\n", inputFile, styleFile)
+	dda.Filenum++
+	return err
 }
 
-type htmlStructure struct {
-	Head string `json:"html_head"`
-	Body string `json:"html_body"`
-}
-
-type htmlSection struct {
-	Title string `json:"html_sec_title"`
-	Level int    `json:"html_sec_level"`
-	Text  string `json:"html_sec_text"`
-}
-
-type DocumentElement struct {
-	Header      []string
-	HeaderBlock [][]string
-	Block       [][]string
-	BlockText   [][]string
-	TextParts   []TextElement
-}
-
-type TextElement struct {
-	Tag  string
-	Text string
-	Raw  string
-}
-
-func htmlGetKeyTags(html string) (string, []TextElement, error) {
-	var textElements []TextElement
-
-	reDocElements := regexp.MustCompile(`(?si)<([a-z0-9-]+)[^>]*>(.*?)</([a-z0-9-]+)>`)
-	blockParsed := reDocElements.FindAllStringSubmatch(html, -1)
-	//if len(blockParsed) == 0 && strings.TrimSpace(blockText) != "" {
-	//blockParsed = [][]string{{blockText, blockText, blockText, blockText}}
-	//}
-	for _, match := range blockParsed {
-		openingTag := match[1]
-		innerContent := match[2]
-		closingTag := match[3]
-		var textElement TextElement
-		if openingTag == closingTag {
-			switch openingTag {
-			case "p", "ul", "ol", "li", "a", "link", "img", "title", "h1", "h2", "h3", "h4", "h5", "h6":
-				textElement.Tag = openingTag
-				textElement.Raw = match[0]
-				textElement.Text = innerContent
-				//html = strings.Replace(html, textElement.Raw, "", 1)
-				fmt.Printf("\n%s\n", textElement.Raw)
-			default:
-				//fmt.Println("hello")
-			}
-			textElements = append(textElements, textElement)
-		}
-	}
-
-	return html, textElements, nil
-}
-
-func htmlGetSection(html string) (string, []DocumentElement, error) {
-	//var sectionStrings []string
-	reHead := regexp.MustCompile(`(?s)(<head>.*</head>)`)
-	headMatch := reHead.FindAllStringSubmatch(html, -1)
-	headString := headMatch[0][1]
-	fmt.Println(headString)
-
-	reHeaders := regexp.MustCompile(`(?si)<(h[1-6])[^>]*>(.*?)</h[1-6]>`)
-	headersAll := reHeaders.FindAllStringSubmatch(html, -1)
-
-	var docElements []DocumentElement
-	//var headerBlocks []string
-	//var headerObj [][]string
-	//var blockObj [][]string
-	for idx := -1; idx < len(headersAll); idx++ {
-		var docElement DocumentElement
-		var headerString string
-		var nextHeader string
-		var sb strings.Builder
-		var textElement TextElement
-		// starting header
-		if idx == -1 {
-			headerString = `<body>`
-			headerObj := []string{headerString, "text"}
-			docElement.Header = headerObj
-			textElement.Tag = headerString
-		} else {
-			headerString = headersAll[idx][0]
-			docElement.Header = headersAll[idx]
-			textElement.Tag = headersAll[idx][1]
-			textElement.Text = headersAll[idx][2]
-		}
-		docElement.TextParts = append(docElement.TextParts, textElement)
-		// next header
-		if idx == len(headersAll)-1 {
-			nextHeader = `</body>`
-		} else {
-			nextHeader = headersAll[idx+1][0]
-		}
-		// make string
-		sb.WriteString(`(?s)`)
-		sb.WriteString(headerString)
-		sb.WriteString(`(.*)`)
-		sb.WriteString(nextHeader)
-		reHeader := regexp.MustCompile(sb.String())
-		headerBlock := reHeader.FindAllStringSubmatch(html, -1)
-		docElement.HeaderBlock = headerBlock
-
-		//headerObj = append(headerObj, headerBlock)
-		var blockParts []string
-		//matches := reNoTagText.FindStringSubmatch(headerBlock[0][1])
-		//if len(matches) > 1 {
-		//content := strings.TrimSpace(matches[1]) // "Full-time, Monday-Friday..."
-		//blockParts = strings.Split(headerBlock[0][1], content)
-		//} else {
-		blockParts = append(blockParts, headerBlock[0][1])
-		//}
-
-		reDocElements := regexp.MustCompile(`(?si)<([a-z0-9-]+)[^>]*>(.*?)</([a-z0-9-]+)>`)
-		for _, blockText := range blockParts {
-			fmt.Printf("\n---------\n%s\n\n", blockText)
-			blockParsed := reDocElements.FindAllStringSubmatch(blockText, -1)
-			if len(blockParsed) == 0 && strings.TrimSpace(blockText) != "" {
-				blockParsed = [][]string{{blockText, blockText, blockText, blockText}}
-			}
-			docElement.Block = blockParsed
-			for _, match := range blockParsed {
-				openingTag := match[1]
-				innerContent := match[2]
-				closingTag := match[3]
-				if openingTag == closingTag {
-					switch openingTag {
-					case "p", "li", "a", "link", "img", "title", "h1", "h2", "h3", "h4", "h5", "h6":
-						var textElement TextElement
-						textElement.Tag = openingTag
-						textElement.Raw = match[0]
-						textElement.Text = innerContent
-						docElement.TextParts = append(docElement.TextParts, textElement)
-						docElement.BlockText = append(docElement.BlockText, match)
-					default:
-						fmt.Println("hello")
-					}
-				}
-			}
-		}
-
-		docElements = append(docElements, docElement)
-		//blockObj = append(blockObj, blockParsed)
-	}
-
-	return html, docElements, nil
-}
-
-type stripPattern struct {
-	regex string
-	repl  string
-}
-
-type HtmlLink struct {
-	LinkUrl  string `json:"link_url"`
-	LinkType string `json:"link_type"`
-}
-
-func reRemoveEmptyLines(html string) (string, error) {
+func htmlRemoveEmptyLines(html string) (string, error) {
 	reEmptyLine := regexp.MustCompile(`(?m)^\s*$\n?`)
 	html = reEmptyLine.ReplaceAllString(html, "")
 	return html, nil
 }
 
-func htmlGetTags(html string) (map[string]struct{}, error) {
-	// get html tag text
-	reTagKeys := regexp.MustCompile(`<([a-z0-9-]+)[^>]*>`)
-	tagKeyMatches := reTagKeys.FindAllStringSubmatch(html, -1)
-	tagKeys := make(map[string]struct{})
-	for _, match := range tagKeyMatches {
-		tag := match[1]
-		_, exists := tagKeys[tag]
+func (dda *DocDataAll) htmlStripStyle() error {
+	tags := []string{`script`, `style`}
+	replaceString := "<!---->"
+	for _, tag := range tags {
+		res, _ := reTagStrings(tag)
+		reStrip := regexp.MustCompile(res.PairString)
+		dda.Html = reStrip.ReplaceAllString(dda.Html, replaceString)
+	}
+	dda.Html, _ = htmlRemoveEmptyLines(dda.Html)
+	return nil
+}
+
+func (dda *DocDataAll) htmlAddLineBreaks() error {
+	dda.Html = strings.ReplaceAll(dda.Html, "<", "\n<")
+	dda.Html = strings.ReplaceAll(dda.Html, ">", ">\n")
+	dda.Html, _ = htmlRemoveEmptyLines(dda.Html)
+	return nil
+}
+
+func (dda *DocDataAll) htmlReplaceTextTags() error {
+	// replace text format tags
+	replaceTags := []string{"em", "br", "b"}
+	replaceStrings := []string{"*", "\n", "**"}
+	for idx, tag := range replaceTags {
+		tagOpenString := fmt.Sprintf("<%s>", tag)
+		tagCloseString := fmt.Sprintf("</%s>", tag)
+		replaceString := replaceStrings[idx]
+		dda.Html = strings.ReplaceAll(dda.Html, tagOpenString, replaceString)
+		dda.Html = strings.ReplaceAll(dda.Html, tagCloseString, replaceString)
+	}
+	return nil
+}
+
+func (dda *DocDataAll) htmlGetUniqueTags() error {
+	funcString := "htmlGetUniqueTags():"
+	if dda.Debug {
+		fmt.Printf("\n\n========== %s =========\n\n", funcString)
+	}
+	reOpenTag := regexp.MustCompile(`<([a-z0-9-"]+)\b[^>]*?>`)
+	openTagMatches := reOpenTag.FindAllStringSubmatch(dda.Html, -1)
+	for _, tagPair := range openTagMatches {
+		tag := strings.ReplaceAll(tagPair[1], " ", "")
+		if dda.Debug {
+			//fmt.Printf("%s tag: --%s--\n", funcString, tag)
+		}
+		// check existence
+		_, tarExists := dda.TargetTags[tag]
+		_, locExists := dda.LocalTags[tag]
+		_, allExists := dda.AllTags[tag]
+		if dda.Debug {
+			//fmt.Printf("%s tarExists = %v | locExists = %v | allExists = %v\n", funcString, tarExists, locExists, allExists)
+		}
+		if tarExists && !locExists {
+			if dda.Debug {
+				fmt.Printf("%s adding LocalTag: --%s--\n", funcString, tag)
+			}
+			dda.LocalTags[tag] = struct{}{}
+		}
+		if !allExists {
+			dda.AllTags[tag] = struct{}{}
+			if dda.Debug {
+				fmt.Printf("%s adding AllTag: --%s--\n", funcString, tag)
+			}
+		}
+	}
+	return nil
+}
+
+func (dda *DocDataAll) htmlRemoveAllTags() error {
+	funcString := "RemoveAllTags():"
+	debugString := ""
+	if dda.Debug {
+		fmt.Printf("\n\n========== %s =========\n\n", funcString)
+	}
+	for tag := range dda.AllTags {
+		if dda.Debug {
+			//fmt.Printf("%s tagStart = --%s--\n", funcString, tagStart)
+			if len(debugString) > 0 {
+				if tag == debugString {
+					fmt.Printf("\n\n===========================   DEBUG FOUND ===============\n")
+					fmt.Printf("\n\n%s FOUND TAG: %s\n\n", funcString, tag)
+				}
+			}
+		}
+		// get tag regex
+		res, _ := reTagStrings(tag)
+		openString := res.OpenString
+		closeString := res.CloseString
+		emptyString := res.EmptyString
+		// init regex
+		reOpen := regexp.MustCompile(openString)
+		reEmpty := regexp.MustCompile(emptyString)
+		reClose := regexp.MustCompile(closeString)
+		// remove empty tags
+		emptyMatches := reEmpty.FindAllStringSubmatch(dda.Html, -1)
+		if dda.Debug && len(emptyMatches) > 0 {
+			fmt.Printf("%s Found %d EmptyTag  matches for %s\n", funcString, len(emptyMatches), emptyString)
+			for _, match := range emptyMatches {
+				fmt.Printf("%s emptyMatch:\n%s\n", funcString, match[0])
+			}
+		}
+		dda.Html = reEmpty.ReplaceAllString(dda.Html, `<!---->`)
+		// keep target tags
+		_, exists := dda.TargetTags[tag]
 		if exists {
-			continue
-		}
-		//fmt.Println("tag = " + tag)
-		tagKeys[tag] = struct{}{}
-	}
-
-	return tagKeys, nil
-}
-
-func htmlStripTags(html string) (string, []string, error) {
-
-	tagKeys, _ := htmlGetTags(html)
-
-	for tag := range tagKeys {
-		var sb strings.Builder
-		sb.WriteString(`<`)
-		sb.WriteString(tag)
-		sb.WriteString(`></`)
-		sb.WriteString(tag)
-		sb.WriteString(`>`)
-		re := regexp.MustCompile(sb.String())
-		html = re.ReplaceAllString(html, "")
-	}
-
-	// remove divs
-	reDivs := regexp.MustCompile(`<[/]*div>`)
-	html = reDivs.ReplaceAllString(html, "")
-	// remove comments
-	reComments := regexp.MustCompile(`<!-[^>]*>`)
-	html = reComments.ReplaceAllString(html, "")
-	// remove mats
-	reMats := regexp.MustCompile(`<[/]*mat[^>]*>`)
-	html = reMats.ReplaceAllString(html, "")
-
-	var tagStrings []string
-	regpat := []string{
-		`(?i)<meta\s+[^>]*>`,
-	}
-	for _, pat := range regpat {
-		re := regexp.MustCompile(pat)
-		matches := re.FindAllStringSubmatch(html, -1)
-		for _, match := range matches {
-			tagStrings = append(tagStrings, match[0])
-		}
-		html = re.ReplaceAllString(html, "")
-	}
-
-	return html, tagStrings, nil
-}
-
-func htmlGetLinks(html string) (string, []HtmlLink, error) {
-	var htmlLinks []HtmlLink
-	pattern := `(?i)<link\s+[^>]*rel="([^"]*)"[^>]*href="([^"]*)"[^>]*>`
-	reLink := regexp.MustCompile(pattern)
-	matches := reLink.FindAllStringSubmatch(html, -1)
-	for _, match := range matches {
-		typeString := match[1]
-		urlString := match[2]
-		htmllink := HtmlLink{
-			LinkUrl:  urlString,
-			LinkType: typeString,
-		}
-		htmlLinks = append(htmlLinks, htmllink)
-	}
-	html = reLink.ReplaceAllString(html, "")
-
-	return html, htmlLinks, nil
-}
-
-type HtmlHref struct {
-	HrefUrl  string `json:"href_url"`
-	HrefText string `json:"href_text"`
-}
-
-func htmlGetRefs(html string) (string, []HtmlHref, error) {
-
-	var htmlHrefs []HtmlHref
-	pattern := `(?i)<a\s+[^>]*href="([^"]*)"[^>]*>(.*?)</a>`
-	reHref := regexp.MustCompile(pattern)
-	reSocials := regexp.MustCompile(`(?i)facebook|instagram|linkedin`)
-
-	matches := reHref.FindAllStringSubmatch(html, -1) // -1 means find all
-	urlStrings := make(map[string]struct{})
-	for _, match := range matches {
-		//
-		urlString := match[1]
-		_, exists := urlStrings[urlString]
-		if exists {
-			continue
-		}
-		if strings.HasPrefix(urlString, "mailto:?") {
-			continue
-		}
-		if reSocials.MatchString(urlString) {
-			continue
-		}
-		if !strings.Contains(urlString, "http") {
-			continue
-		}
-
-		// add to map
-		urlStrings[urlString] = struct{}{}
-		// fix link text
-		linkText := match[2]
-		reGetFilename := regexp.MustCompile(`(?i)<img\s+[^>]*src="(?:.*?/)?([^/"]+)"`)
-		if strings.HasPrefix(linkText, "<img") {
-			reList := reGetFilename.FindStringSubmatch(linkText)
-			linkText = reList[1]
-		}
-		reStripTags := regexp.MustCompile(`<[^>]*>`)
-		linkText = reStripTags.ReplaceAllString(linkText, "")
-		// store
-		hreflink := HtmlHref{
-			HrefUrl:  urlString,
-			HrefText: linkText,
-		}
-		htmlHrefs = append(htmlHrefs, hreflink)
-	}
-	// delete
-	html = reHref.ReplaceAllString(html, "")
-
-	return html, htmlHrefs, nil
-}
-
-func htmlStripStyle(html string) (string, error) {
-
-	patterns := []string{
-		`(?si)<script.*?>.*?</script>`,
-		`(?si)<style.*?>.*?</style>`,
-		`@font-face{.*?}`,
-		`<mat-icon.*?>`,
-		`mat.*?=`,
-	}
-
-	for _, pat := range patterns {
-		re := regexp.MustCompile(pat)
-		html = re.ReplaceAllString(html, "")
-	}
-
-	angularAtts := []string{
-		`\s?mat[a-z-]+="[^"]*"`,
-		`\s?ng-[a-z-]+="[^"]*"`,
-		`\s?_ng[0-9a-z-]+="[^"]*"`,
-		`\s?aria[0-9a-z-]+="[^"]*"`,
-		`\s?panelclass="[^"]*"`,
-		`\s?menuclass="[^"]*"`,
-		`\s?overlaptrigger="[^"]*"`,
-		`\s?tabindex="[^"]*"`,
-		`\s?fonticon="[^"]*"`,
-		`\s?class="[^"]*"`,
-		`\s?role="[^"]*"`,
-		`\s?fitcontent="[^"]*"`,
-		`\s?size="[^"]*"`,
-		`\s?icon="[^"]*"`,
-		`\s?triggertext="[^"]*"`,
-	}
-	for _, att := range angularAtts {
-		re := regexp.MustCompile(att)
-		html = re.ReplaceAllString(html, "")
-	}
-
-	return html, nil
-}
-
-// htmlToMarkdown (`function`) converts specific HTML elements to Markdown
-func htmlToMarkdown(html string) string {
-
-	reH2 := regexp.MustCompile(`(?i)<h2[^>]*>(.*?)</h2>`)
-	html = reH2.ReplaceAllString(html, "\n## $1\n")
-
-	reLi := regexp.MustCompile(`(?i)<li[^>]*>(.*?)</li>`)
-	html = reLi.ReplaceAllString(html, "\n- $1\n")
-
-	// Specifically capture paragraph content if needed, but stripping tags works
-	reTags := regexp.MustCompile(`<[^>]*>`)
-	text := reTags.ReplaceAllString(html, "\n")
-
-	var cleaned []string
-	lines := strings.Split(text, "\n")
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" {
-			cleaned = append(cleaned, trimmed)
-		}
-	}
-	return strings.Join(cleaned, "\n")
-}
-
-// categorizeContent (`function`) extracts target data from Markdown lines
-func categorizeContent(lines []string) JobData {
-	var data JobData
-	var currentHeader string
-	var descParts []string
-
-	if len(lines) > 0 {
-		data.Title = lines[0]
-	}
-
-	// Flag to skip boilerplate text until we find the actual content
-	contentStarted := false
-
-	for i := 1; i < len(lines); i++ {
-		trimmed := strings.TrimSpace(lines[i])
-		headerMatch := strings.TrimPrefix(trimmed, "## ")
-
-		switch headerMatch {
-		case "Hours", "Location", "Pay", "Responsibilities", "Qualifications":
-			currentHeader = headerMatch
-			contentStarted = true
-			continue
-		}
-
-		if currentHeader == "" {
-			// If we haven't hit a header yet, but we found a long paragraph,
-			// it's likely the job description.
-			if !contentStarted && len(trimmed) > 50 {
-				descParts = append(descParts, trimmed)
+			if dda.Debug {
+				//fmt.Printf("%s Skipping: tag: -%s- openTag: %s | closeTag: %s\n", funcString, tag, openString, closeString)
 			}
 			continue
 		}
+		// replace tags othewise
+		if dda.Debug {
+			fmt.Printf("%s Removing: tag: -%s- openTag: %s | closeTag: %s\n", funcString, tag, openString, closeString)
+			if len(debugString) > 0 {
+				if tag == debugString {
+					fmt.Printf("\n\n===========================   DEBUG OVER ===============\n\n")
+					//fmt.Printf("\n\n%s FOUND TAG: %s\n\n", funcString, tagStart)
+				}
+			}
+		}
+		dda.Html = reOpen.ReplaceAllString(dda.Html, `<!---->`)
+		dda.Html = reClose.ReplaceAllString(dda.Html, `<!---->`)
+		dda.Html = fmt.Sprintf("%s", dda.Html)
+		if dda.Debug {
+			//for _, pair := range pairMatchesAll {
+			//fmt.Printf("%s: pairStringRaw: %s\n",funcString, pair[0])
+			//}
+		}
+	}
+	// remove empty lines
+	dda.Html = strings.ReplaceAll(dda.Html, "<!---->", "\n")
+	dda.Html, _ = htmlRemoveEmptyLines(dda.Html)
+	return nil
+}
 
-		switch currentHeader {
-		case "Hours":
-			data.Hours = trimmed
-			currentHeader = ""
-		case "Location":
-			data.Location = trimmed
-			currentHeader = ""
-		case "Pay":
-			data.Pay = trimmed
-			currentHeader = ""
-		case "Responsibilities":
-			val := strings.TrimPrefix(trimmed, "- ")
-			data.Responsibilities = append(data.Responsibilities, val)
-		case "Qualifications":
-			val := strings.TrimPrefix(trimmed, "- ")
-			data.Qualifications = append(data.Qualifications, val)
+func (dda *DocDataAll) htmlTagRawText() error {
+	funcString := "TagRawText():"
+	// add <p> to raw text
+	reString := `(?m)(</[^>]*\b>)\s*([^<]+)\s*(<)`
+	reRawText := regexp.MustCompile(reString)
+	//reRawText := regexp.MustCompile(`(?m)(^[^<]*\b)`)
+	rawMatches := reRawText.FindAllStringSubmatch(dda.Html, -1)
+	for _, match := range rawMatches {
+		matchString := match[2]
+		if len(strings.ReplaceAll(matchString, "\n", "")) == 0 {
+			continue
+		}
+		replaceString := fmt.Sprintf("<p>\n%s</p>\n", match[2])
+		if dda.Debug {
+			fmt.Printf("%s openTag = %s, closeTag = %s\n", funcString, match[1], match[3])
+			fmt.Printf("%s found RawText:\n-------\n%s\n-------\nreplaceString:\n%s\n\n", funcString, match[2], replaceString)
+		}
+		dda.Html = strings.ReplaceAll(dda.Html, match[2], replaceString)
+	}
+	return nil
+}
+
+// ==================================== MAIN ====================================
+// ==================================== MAIN ====================================
+func main() {
+	dda := &DocDataAll{}
+	dda.FileDir = "/Users/eshim/projects/gofind/pages/"
+	dda.Debug = false
+	dda.Filenum = 1
+	dda.TargetTags = make(map[string]struct{})
+	dda.LocalTags = make(map[string]struct{})
+	dda.AllTags = make(map[string]struct{})
+
+	fileObj, err := os.ReadDir(dda.FileDir)
+	if err != nil {
+		log.Printf("failed with FileDir = %s", dda.FileDir)
+	}
+	for _, file := range fileObj {
+		if !strings.Contains(file.Name(), "00") {
+			err := os.Remove(dda.FileDir + file.Name())
+			if err != nil {
+				log.Printf("failed for file")
+			}
 		}
 	}
 
-	data.Description = strings.Join(descParts, " ")
-	return data
+	inputFile := dda.FileDir + "curl_000_target.html"
+	htmlInput, err := os.ReadFile(inputFile)
+	if err != nil {
+		log.Fatalf("Error reading input file: %v", err)
+	}
+	dda.Html = string(htmlInput)
+
+	// ====== Init ======
+	_ = dda.htmlMakeTargetTags()
+
+	// ====== Clean Text ======
+	// First, get raw clean text to categorize
+	err = dda.htmlStripStyle()
+	err = dda.saveFile("strip_style")
+	// replave <em> and <b> etc
+	_ = dda.htmlReplaceTextTags()
+	err = dda.saveFile("replace_text")
+	// Split up tags
+	_ = dda.htmlAddLineBreaks()
+	err = dda.saveFile("line_breaks")
+
+	// ====== Process Tags ======
+	// Get Tag Info
+	_ = dda.htmlGetUniqueTags()
+	err = dda.saveFile("unique_tags")
+	// Remove Tags
+	_ = dda.htmlRemoveAllTags()
+	err = dda.saveFile("remove_all")
+	// Tag raw text blocks as <p>
+	_ = dda.htmlTagRawText()
+	err = dda.saveFile("tag_raw")
+	_ = dda.htmlSetMarkers()
+	err = dda.saveFile("set_markers")
+
+	dda.Debug = true
+	//
+	_ = dda.htmlFormatMarkdown()
+	err = dda.saveFileMd("format_md")
+	//
+
+	//fmt.Printf("GetPairTags: tagPair[1]: --%s--\n", tagPair[1])
+	// Text Finding
+	//htmlText, textElements, err := htmlGetKeyTags(htmlText)
+
+	//fmt.Printf("\nProcessed %s and wrote structured results to %s\n", inputFile, styleFile)
 }
+
+type DocumentElement struct {
+	Tag      string
+	Marker   string
+	Html     string
+	Markdown string
+}
+
+type RegexStrings struct {
+	Prepend       string
+	OpenString    string
+	CloseString   string
+	PairString    string
+	EmptyString   string
+	AttString     string
+	AttPairString string
+}
+
+func reTagStrings(tag string) (RegexStrings, error) {
+	res := RegexStrings{
+		Prepend: `(?si)`,
+	}
+	tag = strings.ReplaceAll(tag, " ", "")
+	var sb strings.Builder
+	// open tag
+	sb.WriteString(`(<`)
+	sb.WriteString(tag)
+	sb.WriteString(`\b[^>]*>)`)
+	res.OpenString = sb.String()
+	sb.Reset()
+	// close tag
+	res.CloseString = fmt.Sprintf("(</%s>)", tag)
+	// pair string
+	sb.WriteString(res.Prepend)
+	sb.WriteString(res.OpenString)
+	sb.WriteString(`(.*?)`)
+	sb.WriteString(res.CloseString)
+	res.PairString = sb.String()
+	sb.Reset()
+	// empty tag
+	sb.WriteString(res.Prepend)
+	sb.WriteString(res.OpenString)
+	sb.WriteString(`\n`)
+	sb.WriteString(res.CloseString)
+	res.EmptyString = sb.String()
+	sb.Reset()
+	// attribute string
+	return res, nil
+}
+
+func (dda *DocDataAll) htmlSetMarkers() error {
+	funcString := "htmlSetMarkers():"
+	fmt.Printf("\n\n================= %s ===================\n\n", funcString)
+	//pairTags := make(map[string]struct{})
+	for tag := range dda.LocalTags {
+		switch tag {
+		case "html", "head", "body", "li":
+			continue
+		default:
+			res, _ := reTagStrings(tag)
+			// paired tags
+			pairString := res.PairString
+			if dda.Debug {
+				fmt.Printf("%s rePattern = %s\n", funcString, pairString)
+			}
+			rePairs := regexp.MustCompile(pairString)
+			matches := rePairs.FindAllStringSubmatch(dda.Html, -1)
+			if dda.Debug {
+				fmt.Printf("%s len(matches) = %s\n", funcString, strconv.Itoa(len(matches)))
+			}
+			// solo open tags like <link>
+			if len(matches) == 0 {
+				openString := res.OpenString
+				reOpenMatches := regexp.MustCompile(openString)
+				matches = reOpenMatches.FindAllStringSubmatch(dda.Html, -1)
+				if dda.Debug {
+					fmt.Printf("%s num matches for pattern %s : %d\n", funcString, openString, len(matches))
+				}
+			}
+			// replace text
+			listNum := 1
+			for _, match := range matches {
+				docElement := DocumentElement{}
+				if dda.Debug {
+					fmt.Printf("%s  tag = --%s--\n", funcString, tag)
+					fmt.Printf("%s  pattern = %s\n", funcString, pairString)
+				}
+				markerString := fmt.Sprintf("<!--[[%s_%d]]-->", tag, listNum)
+				if dda.Debug {
+					fmt.Printf("\n%s markerString = %s\n\n", funcString, markerString)
+				}
+				// assign and update
+				listNum++
+				docElement.Tag = tag
+				docElement.Html = match[0]
+				docElement.Marker = markerString
+				dda.Html = strings.ReplaceAll(dda.Html, match[0], markerString)
+				dda.DocElements = append(dda.DocElements, docElement)
+			}
+		}
+	}
+	// prepare for markdown step
+	dda.Markdown = dda.Html
+	return nil
+}
+
+func reAttStrings(tag string, atts []string) (RegexStrings, error) {
+	res, err := reTagStrings(tag)
+	var sb strings.Builder
+	sb.WriteString(`(?i)<`)
+	sb.WriteString(tag)
+	sb.WriteString(`\b[^>]*`)
+	for _, att := range atts {
+		sb.WriteString(att)
+		sb.WriteString(`="([^"]*)"[^>]*`)
+	}
+	sb.WriteString(`>`)
+	res.AttString = sb.String()
+	sb.WriteString(`([^>]*?)</`)
+	sb.WriteString(tag)
+	sb.WriteString(`>`)
+	res.AttPairString = sb.String()
+	return res, err
+}
+
+func (dda *DocDataAll) makeMarkdown() {
+	dda.Markdown = dda.Html
+	for _, de := range dda.DocElements {
+		fmt.Printf("makeMD: marker = %s, markdown = %s\n", de.Marker, de.Markdown)
+		dda.Markdown = strings.ReplaceAll(dda.Markdown, de.Marker, de.Markdown)
+	}
+}
+
+func (dda *DocDataAll) htmlFormatMarkdown() error {
+	funcString := "FormatMarkdown():"
+	dda.Markdown = dda.Html
+	if dda.Debug {
+		fmt.Printf("\n\n========== %s =========\n\n", funcString)
+	}
+	// loop through elements
+	for eidx, docEle := range dda.DocElements {
+		if dda.Debug {
+			//fmt.Printf("\n%s tag = %s\n", funcString, docEle.Tag)
+		}
+		// init doc element markdown text
+		htmlText := docEle.Html
+		mdText := ""
+		tag := docEle.Tag
+		dda.Debug = false
+		// begin switch
+		switch tag {
+
+		case "link":
+			if dda.Debug {
+				fmt.Printf("\n\n=====================\n%s CASE: tag = %s\n", funcString, tag)
+			}
+			//
+			res, _ := reAttStrings(tag, []string{"rel", "href"})
+			reAtt := regexp.MustCompile(res.AttString)
+			match := reAtt.FindStringSubmatch(htmlText)
+			if dda.Debug {
+				fmt.Printf("%s len(match) = %d\n", funcString, len(match))
+				for idx, submatch := range match {
+					fmt.Printf("%s submatch %d:\n--------\n%s\n--------\n", funcString, idx, submatch)
+				}
+			}
+			// logic
+			if match[1] != "canonical" {
+				continue
+			}
+			docEle.Markdown = fmt.Sprintf("[canonical](%s)", match[2])
+			if dda.Debug {
+				fmt.Printf("%s Found Canonical Link: %s\n", funcString, docEle.Markdown)
+			}
+
+		case "a":
+			dda.Debug = true
+			if dda.Debug {
+				fmt.Printf("\n\n=====================\n%s CASE: tag = %s\n", funcString, tag)
+			}
+			//res, _ := reAttStrings(tag, []string{"href"})
+			reString := `(?i)<a\b[^>]*href="([^"]*)"[^>]*>([^<]*?)</a>`
+			reFin := regexp.MustCompile(reString)
+			//reFin := regexp.MustCompile(res.AttPairString)
+			match := reFin.FindStringSubmatch(htmlText)
+			// reporting
+			if dda.Debug {
+				fmt.Printf("%s htmlText:\n--------%s-------\n, len(match) = %d, regex = %s\n", funcString, htmlText, len(match), reString)
+				for idx, submatch := range match {
+					fmt.Printf("%s submatch %d:\n--------\n%s\n--------\n", funcString, idx, submatch)
+				}
+			}
+			// logic
+			docEle.Markdown = fmt.Sprintf("[%s](%s)", strings.ReplaceAll(match[2], "\n", ""), match[1])
+			// report
+			if dda.Debug {
+				fmt.Printf("%s tag: %s -- mdText:\n------\n%s\n--------\n", funcString, tag, docEle.Markdown)
+			}
+
+		case "h1", "h2", "h3", "h4", "h5", "h6":
+			if dda.Debug {
+				fmt.Printf("\n\n=====================\n%s CASE: tag = %s\n", funcString, tag)
+			}
+			// get header level
+			reHead := regexp.MustCompile(`([0-9]+)`)
+			headMatch := reHead.FindStringSubmatch(tag)
+			headNum, _ := strconv.Atoi(headMatch[1])
+			if dda.Debug {
+				fmt.Printf("%s headNum: %d\n", funcString, headNum)
+			}
+			//
+			res, _ := reTagStrings(tag)
+			reTag := regexp.MustCompile(res.PairString)
+			match := reTag.FindStringSubmatch(htmlText)
+			// reporting
+			if dda.Debug {
+				fmt.Printf("%s len(match) = %d\n", funcString, len(match))
+				for idx, submatch := range match {
+					fmt.Printf("%s submatch %d:\n--------\n%s\n--------\n", funcString, idx, submatch)
+				}
+			}
+			// logic
+			mdText, _ = htmlRemoveEmptyLines(match[2])
+			var sb strings.Builder
+			sb.WriteString("\n")
+			for idx := 1; idx <= headNum; idx++ {
+				sb.WriteString("#")
+			}
+			sb.WriteString(fmt.Sprintf(" %s", mdText))
+			docEle.Markdown = sb.String()
+			if dda.Debug {
+				fmt.Printf("%s tag: %s -- mdText:\n------\n%s--------\n", funcString, tag, docEle.Markdown)
+			}
+
+		case "p", "span":
+			if tag == "span" {
+				//dda.Debug = true
+			}
+			if dda.Debug {
+				fmt.Printf("\n\n=====================\n%s CASE: tag = %s\n", funcString, tag)
+			}
+			res, _ := reTagStrings(tag)
+			reTag := regexp.MustCompile(res.PairString)
+			match := reTag.FindStringSubmatch(htmlText)
+			// reporting
+			if dda.Debug {
+				fmt.Printf("%s len(match) = %d\n", funcString, len(match))
+				for idx, submatch := range match {
+					fmt.Printf("%s submatch %d:\n--------\n%s\n--------\n", funcString, idx, submatch)
+				}
+			}
+			// logic
+			docEle.Markdown, _ = htmlRemoveEmptyLines(match[2])
+			if dda.Debug {
+				fmt.Printf("%s tag: %s -- mdText:\n------\n%s--------\n", funcString, tag, mdText)
+			}
+
+		case "ul":
+			if dda.Debug {
+				fmt.Printf("\n\n=====================\n%s CASE: tag = %s\n", funcString, tag)
+			}
+			res, _ := reTagStrings("li")
+			reTag := regexp.MustCompile(res.PairString)
+			matches := reTag.FindAllStringSubmatch(htmlText, -1)
+			if dda.Debug {
+				fmt.Printf("%s len(matches) = %d\n", funcString, len(matches))
+			}
+			var sb strings.Builder
+			for midx, match := range matches {
+				if dda.Debug {
+					fmt.Printf("%s midx = %d | len(match) = %d\n", funcString, midx, len(match))
+				}
+				// reporting
+				if dda.Debug {
+					for idx, submatch := range match {
+						fmt.Printf("  %s submatch %d:\n--------\n%s\n--------\n", funcString, idx, submatch)
+					}
+				}
+				// logic
+				finalText := fmt.Sprintf("-   %s", match[2])
+				sb.WriteString(finalText)
+				if dda.Debug {
+					fmt.Printf("%s tag: %s -- mdText:\n------\n%s--------\n", funcString, tag, sb.String())
+				}
+			} // END FOR matches
+			docEle.Markdown = sb.String()
+
+		default:
+			dda.Debug = true
+			if dda.Debug {
+				fmt.Printf("%s default case for eidx = %d, tag = %s\n", funcString, eidx, tag)
+			}
+		} // END SWITCH
+
+		//reMd := regexp.MustCompile(docEle.Marker)
+		dda.Markdown = strings.ReplaceAll(dda.Markdown, docEle.Marker, docEle.Markdown)
+		// finialize doc element
+
+	} // END FOR
+	return nil
+}
+
+// ======================================== OLD CODE ====================================
