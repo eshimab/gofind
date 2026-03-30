@@ -1,0 +1,489 @@
+package phtml
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+type DocDataHtml struct {
+	Html         string
+	HtmlDiffs    map[string]string
+	MainElements []*HtmlElement
+	Debug        bool
+	FileInfo     struct {
+		Dir string
+		Num int
+	}
+	Elements []HtmlElement
+}
+
+type HtmlElement struct {
+	Tag     string
+	Type    string
+	Atts    []string
+	Reg     RegexStrings
+	Capture string
+	Raw     string
+}
+
+type RegexStrings struct {
+	//Prepend       string
+	OpenTag        string
+	CloseTag       string
+	Content        string
+	Empty          string
+	CaptureContent string
+	CaptureEmpty   string
+	CaptureAtts    map[string]string
+}
+
+type DocumentElement struct {
+	Type     string
+	Content  string
+	Raw      string
+	Sequence int
+}
+
+func (ddh *DocDataHtml) GenerateTags() error {
+	targetTags := []string{"p", `a`, `link`, `img`, "title", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "ul"}
+	// populate tags
+	for _, tag := range targetTags {
+		var he = &HtmlElement{}
+		//
+		he.Reg = RegexStrings{}
+		he.Capture = "content"
+		atts := []string{}
+		switch tag {
+		case "a":
+			he.Type = "ref"
+			atts = []string{"href"}
+		case "link":
+			he.Type = "ref"
+			he.Capture = "contained"
+			atts = []string{"href", "rel"}
+		case "img":
+			he.Type = "image"
+			he.Capture = "contained"
+			atts = []string{"href"}
+		case "title", "h1", "h2", "h3", "h4", "h5", "h6":
+			he.Type = "header"
+		case "ul", "ol":
+			he.Type = "list"
+		case "p":
+			he.Type = "text"
+		default:
+		} // end switch
+		he.Atts = atts
+		he.Reg.Init(tag, atts)
+		ddh.MainElements = append(ddh.MainElements, he)
+	}
+	return nil
+}
+
+func (ddh *DocDataHtml) Clear() error {
+	// init filesys
+	fileObj, err := os.ReadDir(ddh.FileInfo.Dir)
+	if err != nil {
+		log.Printf("failed with FileDir = %s", ddh.FileInfo.Dir)
+		return err
+	}
+	// delete old files
+	for _, file := range fileObj {
+		if !strings.Contains(file.Name(), "00") {
+			err := os.Remove(ddh.FileInfo.Dir + file.Name())
+			if err != nil {
+				log.Printf("failed for file")
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (ddh *DocDataHtml) Init() error {
+	// eventually input vars
+	ddh.Debug = true
+	ddh.FileInfo.Dir = "/Users/eshim/projects/gofind/pages/"
+	ogFilePath := ddh.FileInfo.Dir + "curl_000_target.html"
+	// generate target html elements
+	err := ddh.GenerateTags()
+	if err != nil {
+		return err
+	}
+	// clear temp files
+	err = ddh.Clear()
+	if err != nil {
+		return err
+	}
+
+	// load original html
+	htmlInput, err := os.ReadFile(ogFilePath)
+	if err != nil {
+		log.Fatalf("Error reading input file: %v", err)
+		return err
+	}
+	ddh.Html = string(htmlInput)
+
+	//
+	ddh.HtmlDiffs = make(map[string]string)
+	err = ddh.MakeDiff("init")
+	if err != nil {
+		return err
+	}
+
+	ddh.Html = strings.ReplaceAll(ddh.Html, "><", ">\n<")
+	ddh.MakeDiff("split")
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (ddh *DocDataHtml) MakeDiff(diffString string) error {
+	if ddh.HtmlDiffs == nil {
+		ddh.HtmlDiffs = make(map[string]string)
+	}
+	ddh.HtmlDiffs[diffString] = ddh.Html
+	ddh.SaveDiff(diffString)
+	return nil
+}
+
+func (ddh *DocDataHtml) SaveDiff(diffString string) error {
+	var fileNumString string
+	if ddh.FileInfo.Num < 10 {
+		fileNumString = fmt.Sprintf("0%d", ddh.FileInfo.Num)
+	} else {
+		fileNumString = strconv.Itoa(ddh.FileInfo.Num)
+	}
+	filepath := ddh.FileInfo.Dir + "curl_" + fileNumString + "_" + diffString + ".html"
+	err := os.WriteFile(filepath, []byte(fmt.Sprintf("%s", ddh.HtmlDiffs[diffString])), 0644)
+	if err != nil {
+		log.Printf("\nFailed to save: %s\n", filepath)
+	} else {
+		fmt.Printf("\nSuccessful save: %s\n", filepath)
+	}
+	ddh.FileInfo.Num++
+	return err
+}
+
+func (res RegexStrings) Init(tag string, atts []string) error {
+	var sb strings.Builder
+	res.CaptureAtts = make(map[string]string)
+	//res.OpenTag = `<(TAG_HERE\b[^>]*?)>`
+	sb.WriteString(`<(`)
+	sb.WriteString(tag)
+	sb.WriteString(`\b[^>]*?`)
+	attStringHeader := sb.String()
+	sb.WriteString(`)>`)
+	res.OpenTag = sb.String()
+	sb.Reset()
+	//res.CloseTag = `</(TAG_HERE)>`
+	sb.WriteString(`</(`)
+	sb.WriteString(tag)
+	sb.WriteString(`)>`)
+	res.CloseTag = sb.String()
+	sb.Reset()
+	//
+	res.Content = `\s*(.*?)\s*`
+	sb.WriteString(res.OpenTag)
+	sb.WriteString(res.Content)
+	sb.WriteString(res.CloseTag)
+	res.CaptureContent = sb.String()
+	sb.Reset()
+	//
+	res.Empty = `\s*`
+	sb.WriteString(res.OpenTag)
+	sb.WriteString(res.Empty)
+	sb.WriteString(res.CloseTag)
+	res.CaptureEmpty = sb.String()
+	sb.Reset()
+	//res.TargetAtt = `<TAG_HERE\b[^>]*?\sATT_HERE="([^"]*?)"[^>]*?>`
+	if len(atts) > 0 {
+		for _, att := range atts {
+			sb.WriteString(attStringHeader)
+			sb.WriteString(`\s`)
+			sb.WriteString(att)
+			sb.WriteString(`="([^"]*?)"[^>]*?>`)
+			res.CaptureAtts[att] = sb.String()
+			sb.Reset()
+		}
+	}
+	//res.CaptureAtts = `([a-zA-Z0-9_-]+)="([^>]*)"`
+	return nil
+}
+
+func (heMain *HtmlElement) FindTag(htmlText string) error {
+	var reString string
+	he := *heMain
+	var deMain = &DocumentElement{}
+	deMain.Type = he.Type
+	switch he.Capture {
+	case "content":
+		reString = he.Reg.CaptureContent
+	case "contained":
+		reString = he.Reg.OpenTag
+	}
+	reTag := regexp.MustCompile(reString)
+	tagMatches := reTag.FindAllStringSubmatch(htmlText, -1)
+	for _, tm := range tagMatches {
+		de := *deMain
+		de.Raw = tm[0]
+		halves := strings.Split(htmlText, de.Raw)
+		if len(halves) > 2 {
+			err := errors.New("replicate string found")
+			return err
+		}
+		de.Sequence = len(halves[0])
+	}
+	return nil
+}
+
+// ========================== OLD ===============================
+func (dh *DocDataHtml) StripStyle() error {
+	funcString := "StripStyle"
+	tags := []string{`script`, `style`}
+	replaceString := "<!---->"
+	for _, tag := range tags {
+		res, _ := ddh.Reg.MakeTag(tag)
+		reStrip := regexp.MustCompile(res.CaptureContent)
+		ddh.Html = reStrip.ReplaceAllString(ddh.Html, replaceString)
+	}
+	ddh.Html, _ = RemoveEmptyLines(ddh.Html)
+
+	diffString := "strip_style"
+	ddh.HtmlDiffs[diffString] = ddh.Html
+	err := ddh.SaveFile(diffString)
+	if err != nil {
+		log.Printf("%s failed with error: %v", funcString, err)
+		return err
+	}
+
+	return nil
+}
+
+func (ddh *DocDataHtml) ReplaceTextTags() error {
+	// replace text format tags
+	funcString := "ReplaceTextTags():"
+	replaceTags := []string{"em", "br", "b"}
+	replaceStrings := []string{"*", "\n", "**"}
+	for idx, tag := range replaceTags {
+		tagOpenString := fmt.Sprintf("<%s>", tag)
+		tagCloseString := fmt.Sprintf("</%s>", tag)
+		replaceString := replaceStrings[idx]
+		ddh.Html = strings.ReplaceAll(ddh.Html, tagOpenString, replaceString)
+		ddh.Html = strings.ReplaceAll(ddh.Html, tagCloseString, replaceString)
+	}
+	//
+	diffString := "text_tags"
+	ddh.HtmlDiffs[diffString] = ddh.Html
+	err := ddh.SaveFile(diffString)
+	if err != nil {
+		log.Printf("%s failed with error: %v", funcString, err)
+		return err
+	}
+
+	return nil
+}
+
+func (ddh *DocDataHtml) GetAllTags() error {
+	funcString := "htmlGetUniqueTags():"
+	if ddh.Debug {
+		fmt.Printf("\n\n========== %s =========\n\n", funcString)
+	}
+	reOpenTag := regexp.MustCompile(`<([a-z0-9-"]+)\b[^>]*?>`)
+	tagMatches := reOpenTag.FindAllStringSubmatch(ddh.Html, -1)
+	for _, tagPair := range tagMatches {
+		tagString := tagPair[0]
+		tag := strings.ReplaceAll(tagPair[1], " ", "")
+		_, allExists := ddh.Tags.All[tag]
+		//var tagAtts = make(map[string]struct{})
+
+		if !allExists {
+			// init empty map
+			ddh.Tags.All[tag] = make(map[string]struct{})
+			if ddh.Debug {
+				fmt.Printf("%s skipping tag: --%s--\n", funcString, tag)
+			}
+		}
+
+		if ddh.Debug {
+			fmt.Printf("%s new tag: --%s--\n", funcString, tag)
+		}
+		reAtts := regexp.MustCompile(ddh.Reg.CaptureAtts)
+		attMatches := reAtts.FindAllStringSubmatch(tagString, -1)
+		if len(attMatches) == 0 {
+			if ddh.Debug {
+				fmt.Printf("%s no atts for tag: --%s--\n", funcString, tag)
+			}
+		} else {
+			for _, match := range attMatches {
+				_, exists := ddh.Tags.All[tag][match[1]]
+				if !exists {
+					ddh.Tags.All[tag][match[1]] = struct{}{}
+					if ddh.Debug {
+						fmt.Printf("%s added att %s  for tag: --%s--\n", funcString, match[1], tag)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (ddh *DocDataHtml) RemoveTagsAll() error {
+	funcString := "RemoveTags.All():"
+	debugString := ""
+	if ddh.Debug {
+		fmt.Printf("\n\n========== %s =========\n\n", funcString)
+	}
+	for tag := range ddh.Tags.All {
+		if ddh.Debug {
+			//fmt.Printf("%s tagStart = --%s--\n", funcString, tagStart)
+			if len(debugString) > 0 {
+				if tag == debugString {
+					fmt.Printf("\n\n===========================   DEBUG FOUND ===============\n")
+					fmt.Printf("\n\n%s FOUND TAG: %s\n\n", funcString, tag)
+				}
+			}
+		}
+		// get tag regex
+		res, _ := ddh.Reg.MakeTag(tag)
+		openString := res.OpenTag
+		closeString := res.CloseTag
+		emptyString := res.CaptureContent
+		// init regex
+		reOpen := regexp.MustCompile(res.OpenTag)
+		reCapture := regexp.MustCompile(res.CaptureContent)
+		reClose := regexp.MustCompile(res.CloseTag)
+
+		// remove empty tags
+		emptyMatches := reCapture.FindAllStringSubmatch(ddh.Html, -1)
+		if ddh.Debug && len(emptyMatches) > 0 {
+			fmt.Printf("%s Found %d EmptyTag  matches for %s\n", funcString, len(emptyMatches), emptyString)
+			for _, match := range emptyMatches {
+				fmt.Printf("%s emptyMatch:\n%s\n", funcString, match[0])
+			}
+		}
+
+		ddh.Html = reCapture.ReplaceAllString(ddh.Html, `<!---->`)
+		// keep target tags
+		_, exists := ddh.Tags.Target[tag]
+		if exists {
+			if ddh.Debug {
+				//fmt.Printf("%s Skipping: tag: -%s- openTag: %s | closeTag: %s\n", funcString, tag, openString, closeString)
+			}
+			continue
+		}
+		// replace tags othewise
+		if ddh.Debug {
+			fmt.Printf("%s Removing: tag: -%s- openTag: %s | closeTag: %s\n", funcString, tag, openString, closeString)
+			if len(debugString) > 0 {
+				if tag == debugString {
+					fmt.Printf("\n\n===========================   DEBUG OVER ===============\n\n")
+					//fmt.Printf("\n\n%s FOUND TAG: %s\n\n", funcString, tagStart)
+				}
+			}
+		}
+		ddh.Html = reOpen.ReplaceAllString(ddh.Html, `<!---->`)
+		ddh.Html = reClose.ReplaceAllString(ddh.Html, `<!---->`)
+		ddh.Html = fmt.Sprintf("%s", ddh.Html)
+		if ddh.Debug {
+			//for _, pair := range pairMatchesAll {
+			//fmt.Printf("%s: pairStringRaw: %s\n",funcString, pair[0])
+			//}
+		}
+	}
+	// remove empty lines
+	ddh.Html = strings.ReplaceAll(ddh.Html, "<!---->", "\n")
+	ddh.Html, _ = RemoveEmptyLines(ddh.Html)
+	return nil
+}
+
+func (ddh *DocDataHtml) htmlTagRawText() error {
+	funcString := "TagRawText():"
+	// add <p> to raw text
+	reString := `(?m)(</[^>]*\b>)\s*([^<]+)\s*(<)`
+	reRawText := regexp.MustCompile(reString)
+	//reRawText := regexp.MustCompile(`(?m)(^[^<]*\b)`)
+	rawMatches := reRawText.FindAllStringSubmatch(ddh.Html, -1)
+	for _, match := range rawMatches {
+		matchString := match[2]
+		if len(strings.ReplaceAll(matchString, "\n", "")) == 0 {
+			continue
+		}
+		replaceString := fmt.Sprintf("<p>\n%s</p>\n", match[2])
+		if ddh.Debug {
+			fmt.Printf("%s openTag = %s, closeTag = %s\n", funcString, match[1], match[3])
+			fmt.Printf("%s found RawText:\n-------\n%s\n-------\nreplaceString:\n%s\n\n", funcString, match[2], replaceString)
+		}
+		ddh.Html = strings.ReplaceAll(ddh.Html, match[2], replaceString)
+	}
+	return nil
+}
+
+func (ddh *DocDataHtml) htmlSetMarkers() error {
+	funcString := "htmlSetMarkers():"
+	fmt.Printf("\n\n================= %s ===================\n\n", funcString)
+	//pairTags := make(map[string]struct{})
+	for tag := range ddh.Tags.Local {
+		switch tag {
+		case "html", "head", "body", "li":
+			continue
+		default:
+			res, _ := ddh.Reg.MakeTag(tag)
+			// paired tags
+			pairString := res.CaptureContent
+			if ddh.Debug {
+				fmt.Printf("%s rePattern = %s\n", funcString, pairString)
+			}
+			rePairs := regexp.MustCompile(pairString)
+			matches := rePairs.FindAllStringSubmatch(ddh.Html, -1)
+			if ddh.Debug {
+				fmt.Printf("%s len(matches) = %s\n", funcString, strconv.Itoa(len(matches)))
+			}
+			// solo open tags like <link>
+			if len(matches) == 0 {
+				openString := res.OpenTag
+				reOpenMatches := regexp.MustCompile(openString)
+				matches = reOpenMatches.FindAllStringSubmatch(ddh.Html, -1)
+				if ddh.Debug {
+					fmt.Printf("%s num matches for pattern %s : %d\n", funcString, openString, len(matches))
+				}
+			}
+			// replace text
+			listNum := 1
+			for _, match := range matches {
+				docElement := DocumentElement{}
+				if ddh.Debug {
+					fmt.Printf("%s  tag = --%s--\n", funcString, tag)
+					fmt.Printf("%s  pattern = %s\n", funcString, pairString)
+				}
+				markerString := fmt.Sprintf("<!--[[%s_%d]]-->", tag, listNum)
+				if ddh.Debug {
+					fmt.Printf("\n%s markerString = %s\n\n", funcString, markerString)
+				}
+				// assign and update
+				listNum++
+				docElement.Tag = tag
+				docElement.Html = match[0]
+				docElement.Marker = markerString
+				ddh.Html = strings.ReplaceAll(ddh.Html, match[0], markerString)
+				ddh.DocElements = append(ddh.DocElements, docElement)
+			}
+		}
+	}
+	// prepare for markdown step
+	//ddh.Markdown = ddh.Html
+	return nil
+}
+
+func RemoveEmptyLines(html string) (string, error) {
+	reEmptyLine := regexp.MustCompile(`(?m)^\s*$\n?`)
+	html = reEmptyLine.ReplaceAllString(html, "")
+	return html, nil
+}

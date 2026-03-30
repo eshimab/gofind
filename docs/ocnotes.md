@@ -42,3 +42,27 @@ c := colly.NewCollector(
     colly.MaxDepth(2),
 )
 ```
+
+### **93] Greedy vs. Lazy matching in attribute extraction**
+
+In this specific case, you should **not** include the `?`.
+
+#### Technical Reasoning
+
+The `?` turns a `quantifier` into **Lazy Matching** (`non-greedy`), instructing the engine to stop at the earliest possible point. However, because you are using a **Negated Character Class** (`[^"]`), the regex is already physically unable to match past a double quote.
+
+*   **`[^"]*`:** Matches any character that is **not** a quote. It will naturally stop when it hits the closing `"` because a quote is not part of its allowed set.
+*   **`[^"]*?`:** Does the exact same thing but with more internal overhead, as the engine checks for the stopping condition after every single character.
+
+#### Comparison Table
+
+| Pattern       | Behavior                | Result on `key="value" next="..."`           |
+| :------------ | :---------------------- | :------------------------------------------- |
+| `="([^"]*)"`  | `Greedy` (within class) | Captures `value` (Correct)                   |
+| `="([^"]*?)"` | `Lazy`                  | Captures `value` (Correct, but redundant)    |
+| `="(.*)"`     | `Greedy` (wildcard)     | Captures `value" next="...` (Wrong)          |
+| `="(.*?)"`    | `Lazy` (wildcard)       | Captures `value` (Correct - essential here) |
+
+#### Summary
+
+The `?` is essential when using the wildcard dot (`.`), but it is redundant when using a `negated character class` (`[^"]`). Stick with `[^"]*` for better performance and readability in your `regexp` (`regular expression`).
